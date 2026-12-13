@@ -219,6 +219,9 @@ Optional secrets/variables: `VPS_PORT` (default `22`), `CLOUDFLARE_MODEL` (defau
 Optional variables: `MONGODB_DATABASE`, `TIMEZONE`, `NUDGE_TIMES`. `GITHUB_TOKEN` is automatic.
 None of these variables are required when using the defaults. Do not add `MONGODB_URI`
 as a GitHub secret: production uses the bundled MongoDB container automatically.
+`TELEGRAM_USER_ID` and `CLOUDFLARE_ACCOUNT_ID` also work as environment variables;
+the bot/API tokens must be secrets. Deployment validation names a missing or malformed
+setting without printing its value and trims accidental surrounding whitespace.
 The pipeline doesn't copy secrets from the reference repo; configure them in this repo's
 production environment. Restrict that environment to `main` and give the repo GHCR package access.
 
