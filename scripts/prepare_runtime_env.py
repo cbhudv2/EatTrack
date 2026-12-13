@@ -14,7 +14,6 @@ def write_environment(path: Path, source: dict[str, str]) -> None:
             "TELEGRAM_USER_ID",
             "CLOUDFLARE_API_KEY",
             "CLOUDFLARE_ACCOUNT_ID",
-            "MONGODB_URI",
         )
     }
     if any(not value.strip() for value in values.values()):
@@ -23,8 +22,6 @@ def write_environment(path: Path, source: dict[str, str]) -> None:
         raise ValueError("Invalid user ID")
     if not re.fullmatch(r"[a-fA-F0-9]{32}", values["CLOUDFLARE_ACCOUNT_ID"]):
         raise ValueError("Invalid account ID")
-    if not values["MONGODB_URI"].startswith(("mongodb://", "mongodb+srv://")):
-        raise ValueError("Invalid database URI")
     image, sha = source.get("IMAGE_REF", ""), source.get("GITHUB_SHA", "")
     if not re.fullmatch(r"[a-f0-9]{40}", sha) or not re.fullmatch(
         rf"ghcr\.io/[a-z0-9._-]+/eattrack:{sha}@sha256:[a-f0-9]{{64}}", image
@@ -35,6 +32,7 @@ def write_environment(path: Path, source: dict[str, str]) -> None:
             "CLOUDFLARE_MODEL": source.get("CLOUDFLARE_MODEL") or "@cf/zai-org/glm-4.7-flash",
             "CLOUDFLARE_TEMPERATURE": "0.2",
             "AI_REQUEST_TIMEOUT_SECONDS": "30",
+            "MONGODB_URI": "mongodb://mongodb:27017",
             "MONGODB_DATABASE": source.get("MONGODB_DATABASE") or "eattrack",
             "TIMEZONE": source.get("TIMEZONE") or "Europe/Budapest",
             "NUDGE_TIMES": source.get("NUDGE_TIMES") or "14:00,21:00",

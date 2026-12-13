@@ -71,7 +71,6 @@ jobs:
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_MODEL: ${{ secrets.CLOUDFLARE_MODEL || vars.CLOUDFLARE_MODEL }}
-          MONGODB_URI: ${{ secrets.MONGODB_URI }}
           MONGODB_DATABASE: ${{ vars.MONGODB_DATABASE || 'eattrack' }}
           TIMEZONE: ${{ vars.TIMEZONE || 'Europe/Budapest' }}
           NUDGE_TIMES: ${{ vars.NUDGE_TIMES || '14:00,21:00' }}

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     cloudflare_model: str = "@cf/zai-org/glm-4.7-flash"
     cloudflare_temperature: float = Field(default=0.2, ge=0, le=2, allow_inf_nan=False)
     ai_request_timeout_seconds: float = Field(default=30, gt=0, le=120)
-    mongodb_uri: SecretStr
+    mongodb_uri: SecretStr = SecretStr("mongodb://localhost:27017")
     mongodb_database: str = Field(default="eattrack", pattern=r"^[a-zA-Z0-9_-]+$")
     timezone: str = "Europe/Budapest"
     nudge_times: str = "14:00,21:00"

@@ -4,6 +4,14 @@ A single-user Telegram nutrition journal. Send “had 3 eggs and toast for break
 the bot estimates ordinary portions, saves immediately, and replies with a short total.
 No calorie targets, portion interrogation, or approval step.
 
+Deploy it as one Docker Compose app on your existing VPS. Compose starts two containers
+automatically: the Telegram bot and MongoDB. There is no Atlas account or database secret
+to configure. Database files live in the persistent `eattrack-mongodb-data` Docker volume.
+
+For GitHub setup, use a **public repository**, open **Settings → Environments**, create
+**production**, and enter the eight secrets listed under deployment below. You can do all
+of this in the browser. No GitHub variables are required for the default model and schedule.
+
 ## Run locally
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -11,7 +19,8 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 ```powershell
 uv sync --locked
 Copy-Item .env.example .env
-# Fill in the required values in .env, then:
+# Fill in the four Telegram/Cloudflare values in .env.
+# When running Python directly, a local MongoDB server must already be available:
 uv run python -m app.main
 ```
 
@@ -28,18 +37,29 @@ Required settings:
 | `TELEGRAM_USER_ID` | Your numeric Telegram user ID; the private chat ID must match |
 | `CLOUDFLARE_API_KEY` | Workers AI Bearer token |
 | `CLOUDFLARE_ACCOUNT_ID` | Your 32-character Cloudflare account ID |
-| `MONGODB_URI` | Atlas connection URI with a dedicated database user's credentials |
 
 Defaults: `CLOUDFLARE_MODEL=@cf/zai-org/glm-4.7-flash`, thinking disabled,
 temperature `0.2`, `MONGODB_DATABASE=eattrack`, `TIMEZONE=Europe/Budapest`, and
 `NUDGE_TIMES=14:00,21:00`. Timezone and both times are configurable; DST follows the
-IANA timezone. Restrict the Atlas user's read/write access to the EatTrack database
-and allowlist the VPS IP (plus your development IP when running locally).
+IANA timezone. Compose supplies `mongodb://mongodb:27017` automatically. Running Python
+directly defaults to `mongodb://localhost:27017`; an explicit `MONGODB_URI` can override
+that for development.
+
+To run both containers on a machine with Docker instead:
+
+```powershell
+docker build -t eattrack:local .
+$env:APP_IMAGE = 'eattrack:local'
+docker compose up -d
+```
+
+The MongoDB port is not published. Its separate internal Docker network is shared only
+with EatTrack, so no MongoDB password is needed for this isolated personal deployment.
 
 The bot accepts only messages and callbacks from the configured user in their matching
 private chat. Unauthorized requests never reach storage or Cloudflare. `.env` is ignored;
 application logs exclude food text and credentials. Messages still pass through Telegram
-and Cloudflare, and records live in Atlas.
+and Cloudflare; journal records live on your VPS.
 
 ## Daily use
 
@@ -76,7 +96,8 @@ deduplicated. Telegram redelivery of the same message is deduplicated.
 ## Storage and export contract
 
 The application is a small Python/aiogram monolith with HTTPX, Pydantic, PyMongo's async
-client, and APScheduler. There is no public HTTP endpoint or local database volume.
+client, and APScheduler. There is no public HTTP endpoint. MongoDB runs in a separate
+container with its data stored in the named `eattrack-mongodb-data` volume.
 
 `nutrition_logs` stores **one document per original food message**, containing multiple
 meal segments when needed. All changes to a submission are single-document atomic writes.
@@ -179,28 +200,38 @@ user's rootless Docker socket, and separate deployment locks. Ensure the helper 
 `eattrack` app and its directory is writable by the deployment user. No ports or reverse-proxy
 changes are needed. Linux amd64 and Docker Compose 2.30+ are expected, matching the reference app.
 
-Create a GitHub **production** environment with these secrets:
+Use a public GitHub repository. In the browser, open **Settings → Environments →
+New environment**, enter **production**, then use **Add environment secret** for each
+of these eight secrets. Keep `environment: production` in the deployment workflow.
 
 | Secret | Purpose |
 | --- | --- |
 | `VPS_HOST` | Existing VPS host |
-| `VPS_USERNAME` or `VPS_USER` | Existing SSH deployment account |
+| `VPS_USER` | Existing SSH deployment account (`VPS_USERNAME` is also supported) |
 | `VPS_SSH_PRIVATE_KEY` | Its SSH key |
 | `VPS_KNOWN_HOSTS` | Verified VPS SSH host-key line |
-| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_USER_ID` | EatTrack bot and your authorized ID |
-| `CLOUDFLARE_API_KEY`, `CLOUDFLARE_ACCOUNT_ID` | Existing Workers AI credentials |
-| `MONGODB_URI` | EatTrack Atlas connection URI |
+| `TELEGRAM_BOT_TOKEN` | Separate EatTrack bot token from BotFather |
+| `TELEGRAM_USER_ID` | Your numeric ID; the finance app's `TELEGRAM_CHAT_ID` has the same value |
+| `CLOUDFLARE_API_KEY` | Existing Workers AI token |
+| `CLOUDFLARE_ACCOUNT_ID` | Existing Cloudflare account ID |
 
 Optional secrets/variables: `VPS_PORT` (default `22`), `CLOUDFLARE_MODEL` (default GLM above).
 Optional variables: `MONGODB_DATABASE`, `TIMEZONE`, `NUDGE_TIMES`. `GITHUB_TOKEN` is automatic.
+None of these variables are required when using the defaults. Do not add `MONGODB_URI`
+as a GitHub secret: production uses the bundled MongoDB container automatically.
 The pipeline doesn't copy secrets from the reference repo; configure them in this repo's
 production environment. Restrict that environment to `main` and give the repo GHCR package access.
 
 The non-root container has a read-only root filesystem, temporary `/tmp`, dropped capabilities,
-rotating logs, and a local readiness heartbeat. Atlas is the persistent store. Deployment waits
-up to 120 seconds for container health. Cloudflare availability does not determine readiness.
+rotating logs, and a local readiness heartbeat. Compose starts MongoDB first and waits for
+its health check before starting the bot. Deployment verifies both containers' health.
+Cloudflare availability does not determine readiness.
 If a new container fails, the adapter stops that failed replacement and reports the failure;
-it doesn't downgrade data or automatically roll back. `release.env` records the last healthy image.
+it doesn't downgrade data or automatically roll back. Stopping/replacing the containers
+preserves the database volume. Never use `docker compose down -v` or delete
+`eattrack-mongodb-data`: those actions erase your journal. `release.env` records the last
+healthy app image. Keep downloaded JSON exports as independent copies; the volume does
+not protect against losing the VPS disk.
 
 GitHub Actions builds/publishes/deploys only: no hosted test, type, or lint gates.
 Useful VPS commands:
@@ -221,4 +252,4 @@ uv run ruff format --check app scripts tests
 The focused tests use synthetic data and make no external requests. After configuring your
 services, do a short manual pass: send a multi-meal log, use Fix/Undo, reply to yesterday's
 nudge, check `/today`, and download an export. Confirm another Telegram user receives no
-access. Live provider behavior, Atlas connectivity, and the VPS image need that configured run.
+access. Live provider behavior, container startup, and the VPS image need that configured run.

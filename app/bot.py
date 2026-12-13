@@ -45,7 +45,7 @@ Telegram's own message edit/delete does not change the journal.
 /help — this guide
 
 Totals are estimates of reported food, not a complete measure of daily intake.
-Text only for now. Data passes through Telegram, Cloudflare, and MongoDB Atlas."""
+Text only for now. Messages pass through Telegram and Cloudflare; logs stay on your VPS."""
 
 
 def authorized(update: Update, user_id: int) -> bool:

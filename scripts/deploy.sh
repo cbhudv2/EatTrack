@@ -33,12 +33,12 @@ finish() {
         current_image=$(docker inspect --format '{{.Config.Image}}' eattrack 2>/dev/null)
         if [[ -n "$current_id" && "$current_id" != "$previous_id" && "$current_image" == "$image" ]]; then
             if "$helper" "$app" down; then
-                printf '%s\n' 'Replacement failed; stopped through deploy-app without deleting volumes.' >&2
+                printf '%s\n' 'Replacement failed; stopped through deploy-app. MongoDB volume preserved.' >&2
             else
                 printf '%s\n' 'Could not stop the failed replacement; inspect the VPS container state.' >&2
             fi
         fi
-        printf '%s\n' 'Deployment failed. No automatic database downgrade or image rollback was attempted.' >&2
+        printf '%s\n' 'Deployment failed. MongoDB volume preserved; no automatic rollback attempted.' >&2
     fi
     docker logout ghcr.io >/dev/null 2>&1
     exit "$status"
@@ -58,6 +58,10 @@ while (( SECONDS < deadline )); do
         eattrack 2>/dev/null) || state=
     case "$state" in
         "$image running healthy")
+            database_state=$(docker inspect --format \
+                '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' \
+                eattrack-mongodb 2>/dev/null) || database_state=
+            [[ "$database_state" == 'running healthy' ]] || { sleep 2; continue; }
             printf 'APP_IMAGE=%s\n' "$image" > release.env.next
             mv -f -- release.env.next release.env
             printf '%s\n' 'Deployment healthy through deploy-app.'

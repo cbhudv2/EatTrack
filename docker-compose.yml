@@ -11,6 +11,13 @@ services:
         format: raw
     environment:
       HEALTH_STATE_PATH: /tmp/eattrack/health.json
+      MONGODB_URI: mongodb://mongodb:27017
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - default
+      - database
     read_only: true
     tmpfs:
       - /tmp:size=16m,mode=1777
@@ -22,3 +29,34 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+  mongodb:
+    image: mongo:8.0
+    container_name: eattrack-mongodb
+    restart: unless-stopped
+    command: ["mongod", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+    volumes:
+      - mongodb-data:/data/db
+    networks:
+      - database
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand({ping:1}).ok ? 0 : 1)"]
+      interval: 5s
+      timeout: 5s
+      start_period: 15s
+      retries: 12
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  mongodb-data:
+    name: eattrack-mongodb-data
+
+networks:
+  default: {}
+  database:
+    internal: true
