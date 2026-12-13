@@ -1,0 +1,24 @@
+name: eattrack
+
+services:
+  eattrack:
+    image: ${APP_IMAGE:?APP_IMAGE must name an immutable release}
+    container_name: eattrack
+    restart: unless-stopped
+    init: true
+    env_file:
+      - path: .env
+        format: raw
+    environment:
+      HEALTH_STATE_PATH: /tmp/eattrack/health.json
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 45s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
