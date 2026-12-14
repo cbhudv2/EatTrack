@@ -1,12 +1,13 @@
 """Application operations independent of Telegram."""
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from app.ai import PROMPT_VERSION, AIUnavailable, CloudflareClient
+from app.ai import PROMPT_VERSION, TRANSLATION_PROMPT_VERSION, AIUnavailable, CloudflareClient
 from app.config import Settings
-from app.models import stored_meals
+from app.models import TAG_SCHEMA_VERSION, stored_meals
 from app.repository import Repository
 
 
@@ -32,6 +33,15 @@ class Journal:
             "provider": "cloudflare",
             "model": self.settings.cloudflare_model,
             "prompt_version": PROMPT_VERSION,
+            "tag_schema_version": TAG_SCHEMA_VERSION,
+        }
+
+    @property
+    def translator(self) -> dict[str, Any]:
+        return {
+            "provider": "cloudflare",
+            "model": self.settings.cloudflare_model,
+            "prompt_version": TRANSLATION_PROMPT_VERSION,
         }
 
     async def ingest(
@@ -80,8 +90,21 @@ class Journal:
         if not operation or operation["status"] != "pending":
             return Result("duplicate")
         await self.repository.cancel_edit(document["_id"])
+        stage = "translation"
         try:
-            extraction = await self.ai.extract(operation["text"], document["date_context"])
+            # Both AI stages and the intervening save share the overall request budget.
+            async with asyncio.timeout(self.settings.ai_request_timeout_seconds):
+                english_description = operation.get("english_description")
+                if not english_description:
+                    translation = await self.ai.translate(operation["text"])
+                    document = await self.repository.save_translation(
+                        document, translation.english_description, self.translator
+                    )
+                    if document is None:
+                        return Result("stale")
+                    english_description = translation.english_description
+                stage = "estimation"
+                extraction = await self.ai.extract(english_description, document["date_context"])
             if extraction.kind != "food" and document["meals"]:
                 updated = await self.repository.fail(document, "replacement_not_food")
                 return Result("failed", updated)
@@ -93,5 +116,8 @@ class Journal:
                 return Result("stale")
             return Result("logged" if meals else extraction.kind, updated)
         except AIUnavailable as error:
-            updated = await self.repository.fail(document, error.code)
+            updated = await self.repository.fail(document, f"{stage}_{error.code}")
+            return Result("failed", updated)
+        except TimeoutError:
+            updated = await self.repository.fail(document, f"{stage}_timeout")
             return Result("failed", updated)

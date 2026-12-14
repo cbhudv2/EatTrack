@@ -33,6 +33,9 @@ HELP = """Send what you ate, however roughly you remember it.
 Example: “breakfast was 3 eggs and toast; lunch was a sandwich and coffee.”
 
 I estimate typical portions and save immediately. No portion questions.
+Write in any language; I preserve your text and translate it into English before estimating.
+Say “afternoon snack” or “late-night dinner” when you remember the approximate time.
+Your usual unspecified coffee is assumed to be one ~30ml espresso (~63mg caffeine).
 Use “yesterday” or a date when needed. Reply directly to a nudge to use its date.
 New messages add food, even if you mention a meal you logged before.
 
@@ -94,9 +97,22 @@ def keyboard(document: dict[str, Any], *, failed: bool = False) -> InlineKeyboar
 def confirmation(document: dict[str, Any]) -> str:
     meals = document["meals"]
     total = totals(meals)
-    slots = ", ".join(dict.fromkeys(meal["meal_slot"] for meal in meals))
+    slots = ", ".join(dict.fromkeys(meal_label(meal) for meal in meals))
     dates = ", ".join(sorted({meal["date"] for meal in meals}))
-    return f"Logged {slots} · {dates}: ~{total['kcal']} kcal, {total['protein_g']:g}g protein."
+    text = f"Logged {slots} · {dates}: ~{total['kcal']} kcal, {total['protein_g']:g}g protein"
+    if total["caffeine_mg"]:
+        text += f", ~{total['caffeine_mg']:g}mg caffeine"
+    return text + "."
+
+
+def meal_label(meal: dict[str, Any]) -> str:
+    slot = meal["meal_slot"] if meal["meal_slot"] != "unknown" else "food"
+    period = meal.get("consumption_time", "unknown")
+    return slot if period == "unknown" else f"{slot} ({period.replace('_', ' ')})"
+
+
+def nutrient_text(value: int | float | None, unit: str) -> str:
+    return "unknown" if value is None else f"{value:g}{unit}"
 
 
 def summary_text(day: dict[str, Any]) -> str:
@@ -107,16 +123,23 @@ def summary_text(day: dict[str, Any]) -> str:
         f"{day['date']} · reported intake so far",
         f"~{total['kcal']} kcal · {total['protein_g']:g}g protein · "
         f"{total['carbs_g']:g}g carbs · {total['fat_g']:g}g fat",
+        f"Fiber: {nutrient_text(total['fiber_g'], 'g')} · "
+        f"sugar: {nutrient_text(total['sugar_g'], 'g')} · "
+        f"sat. fat: {nutrient_text(total['saturated_fat_g'], 'g')}",
+        f"Sodium: {nutrient_text(total['sodium_mg'], 'mg')} · "
+        f"caffeine: {nutrient_text(total['caffeine_mg'], 'mg')}",
         "",
     ]
     for meal in day["meals"]:
         names = ", ".join(item["name"] for item in meal["items"])
         if len(names) > 180:
             names = names[:177] + "…"
-        lines.append(f"• {meal['meal_slot']}: {names} (~{totals([meal])['kcal']} kcal)")
+        lines.append(f"• {meal_label(meal)}: {names} (~{totals([meal])['kcal']} kcal)")
     if day["tags"]:
         lines.append("Tags: " + ", ".join(day["tags"]))
     lines.append("Estimates only; unlogged food isn’t included.")
+    if any(value is None for value in total.values()):
+        lines.append("Some nutrients weren’t estimated in older logs; their totals are unknown.")
     return "\n".join(lines)
 
 
@@ -213,8 +236,8 @@ class Controller:
         if not message.text:
             await self.send("Text only for now — tell me what you ate.")
             return
-        text = message.text.strip()
-        if not text:
+        text = message.text
+        if not text.strip():
             return
         parts = text.split()
         command = parts[0].split("@")[0].lower()
@@ -229,13 +252,6 @@ class Controller:
             await self.send("Fix mode cancelled. New food messages will add entries.")
         elif command.startswith("/"):
             await self.send("Unknown command. Use /help for the available commands.")
-        elif re.fullmatch(
-            r"(?:today(?: so far)?|(?:what (?:have i|did i) (?:eat|eaten)(?: today)?)|"
-            r"(?:today(?:'s)? (?:summary|intake)))\s*[?.!]*",
-            text,
-            re.IGNORECASE,
-        ):
-            await self.today()
         else:
             with suppress(TelegramAPIError):
                 await self.bot.send_chat_action(self.settings.telegram_user_id, "typing")

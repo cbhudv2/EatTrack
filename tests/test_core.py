@@ -16,6 +16,8 @@ def food(date_hint=None):
                     "date": date_hint,
                     "meal_slot": "unknown",
                     "meal_slot_basis": "unknown",
+                    "consumption_time": "unknown",
+                    "consumption_time_basis": "unknown",
                     "tags": ["caffeine"],
                     "assumptions": ["One standard serving"],
                     "items": [
@@ -26,6 +28,13 @@ def food(date_hint=None):
                             "protein_g": 2.15,
                             "carbs_g": 3,
                             "fat_g": 1,
+                            "fiber_g": 0,
+                            "sugar_g": 3,
+                            "saturated_fat_g": 0.5,
+                            "sodium_mg": 10,
+                            "caffeine_mg": 63,
+                            "tags": ["coffee"],
+                            "is_assumed": False,
                             "confidence": "low",
                         }
                     ],
@@ -58,7 +67,17 @@ def test_ordinary_midnight_uses_calendar_date_and_unknown_slot():
     meal = stored_meals(food(), context)[0]
     assert meal["date"] == "2026-12-14"
     assert meal["meal_slot"] == "unknown"
-    assert totals([meal, meal]) == {"kcal": 84, "protein_g": 4.2, "carbs_g": 6, "fat_g": 2}
+    assert totals([meal, meal]) == {
+        "kcal": 84,
+        "protein_g": 4.2,
+        "carbs_g": 6,
+        "fat_g": 2,
+        "fiber_g": 0,
+        "sugar_g": 6,
+        "saturated_fat_g": 1,
+        "sodium_mg": 20,
+        "caffeine_mg": 126,
+    }
 
 
 def test_export_filters_segments_and_distinguishes_unlogged_day():

@@ -8,6 +8,7 @@ from pymongo import ASCENDING, AsyncMongoClient, ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from app.config import Settings
+from app.models import SCHEMA_VERSION
 
 
 def utcnow() -> datetime:
@@ -63,7 +64,7 @@ class Repository:
         estimator: dict[str, Any],
     ) -> dict[str, Any]:
         document = {
-            "schema_version": 1,
+            "schema_version": SCHEMA_VERSION,
             "user_id": self.user_id,
             "chat_id": self.user_id,
             "source_message_ids": [message_id],
@@ -72,6 +73,9 @@ class Repository:
             "revision": 0,
             "original_text": text,
             "current_text": text,
+            "original_description": text,
+            "english_description": None,
+            "translator": None,
             "received_at": received_at,
             "updated_at": utcnow(),
             "timezone": timezone,
@@ -83,6 +87,7 @@ class Repository:
             "operation": {
                 "message_id": message_id,
                 "text": text,
+                "english_description": None,
                 "expected_revision": 0,
                 "status": "pending",
             },
@@ -111,6 +116,7 @@ class Repository:
                     "operation": {
                         "message_id": message_id,
                         "text": text,
+                        "english_description": None,
                         "expected_revision": revision,
                         "status": "pending",
                     },
@@ -142,8 +148,12 @@ class Repository:
             self.operation_filter(document),
             {
                 "$set": {
+                    "schema_version": SCHEMA_VERSION,
                     "meals": meals,
                     "current_text": document["operation"]["text"],
+                    "original_description": document["operation"]["text"],
+                    "english_description": document["operation"]["english_description"],
+                    "translator": document["operation"].get("translator"),
                     "status": "ignored" if ignored else "logged",
                     "operation": None,
                     "estimator": estimator,
@@ -151,6 +161,25 @@ class Repository:
                     "updated_at": utcnow(),
                 },
                 "$inc": {"revision": 1},
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+
+    async def save_translation(
+        self,
+        document: dict[str, Any],
+        english_description: str,
+        translator: dict[str, Any],
+    ) -> dict[str, Any] | None:
+        # A candidate correction stays separate from the currently active description pair.
+        return await self.logs.find_one_and_update(
+            self.operation_filter(document),
+            {
+                "$set": {
+                    "operation.english_description": english_description,
+                    "operation.translator": translator,
+                    "updated_at": utcnow(),
+                }
             },
             return_document=ReturnDocument.AFTER,
         )

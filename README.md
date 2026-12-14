@@ -66,6 +66,20 @@ and Cloudflare; journal records live on your VPS.
 - Send food spontaneously, or respond to a nudge. New messages always add intake.
 - One message can contain several meals and dates. Unknown portions get typical estimates;
   an unclear meal slot stays `unknown`.
+- Write food messages in any language. The LLM first translates them into English, then a
+  separate estimation request receives only the English description. The original wording
+  and the exact translation are both preserved. Commands such as `/today` remain local.
+- Approximate consumption time is `morning`, `midday`, `afternoon`, `evening`, `late_night`,
+  or `unknown`. Explicit timing wins; otherwise breakfast means morning, lunch midday, and
+  dinner evening. Snacks stay unknown unless you describe a time. Send time is never used.
+- Unspecified coffee uses your usual small half-filled espresso cup as a default: roughly
+  one 30ml shot, about 63mg caffeine. This is recorded as an assumption, not a measured fact;
+  explicit shot counts, amounts, coffee types, decaf or label values override it. The reference
+  serving comes from [Mayo Clinic's caffeine table](https://www.mayoclinic.org/healthy-lifestyle/nutrition-and-healthy-eating/in-depth/caffeine/art-20049372).
+- Likely cooking oil, butter, sauces and dressings are included where appropriate, with
+  approximate amounts recorded in assumptions. Separately inferred ingredients carry
+  `is_assumed: true`. Explicit exclusions win, and composite dishes aren't counted again
+  as separate ingredients. Plain coffee doesn't automatically acquire milk or sugar.
 - Explicit dates win. Otherwise a **direct reply** to a nudge uses that nudge's date;
   all other logs use the message's local calendar date, including after midnight.
 - Nudges ask for food **not yet logged**. Ignoring them causes no follow-up; missed nudges
@@ -101,40 +115,64 @@ container with its data stored in the named `eattrack-mongodb-data` volume.
 
 `nutrition_logs` stores **one document per original food message**, containing multiple
 meal segments when needed. All changes to a submission are single-document atomic writes.
-The LLM has no database tools. Python resolves date defaults, validates nutrients, calculates
-totals, and formats confirmations. Its request deadline is 30 seconds, including at most
-one retry. No chat history is sent.
+The LLM has no database tools. Python resolves date/time defaults, validates nutrients,
+calculates totals, and formats confirmations. Translation and estimation share a 30-second
+overall deadline; each stage may retry once within it. Translation is saved before estimation
+and reused on Retry or restart. No chat history is sent. Both stages use the same configured
+Cloudflare model; no additional API keys or GitHub settings are needed.
 
 Document fields:
 
 | Field | Contract |
 | --- | --- |
-| `_id`, `schema_version` | MongoDB ObjectId; schema version `1` |
+| `_id`, `schema_version` | MongoDB ObjectId; new/updated estimates use schema version `2` |
 | `user_id`, `chat_id` | Authorized Telegram IDs |
 | `source_message_ids` | Original message and replacement message IDs; deduplication keys |
 | `confirmation_message_id` | Latest confirmation/failure message ID, or null |
 | `status` | `pending`, `logged`, `failed`, `ignored`, or `deleted` |
 | `revision` | Incremented on successful replacement, initial commit, or deletion |
 | `original_text`, `current_text` | Original submission and latest successful description |
+| `original_description`, `english_description` | Latest successful user wording and the English translation used for estimation |
+| `translator` | Translation provider, model and prompt version; nullable before translation |
 | `received_at`, `updated_at`, `deleted_at` | UTC BSON dates; deletion date nullable |
 | `timezone` | IANA timezone at ingestion |
 | `date_context` | `reference_date`, `default_date`, nullable `replied_nudge_message_id` |
-| `estimator` | `provider`, `model`, `prompt_version` for the active estimate |
+| `estimator` | `provider`, `model`, `prompt_version`, `tag_schema_version` for the active estimate |
 | `meals` | Meal segments described below; empty until a successful food estimate |
-| `operation` | Nullable durable pending/failed parse: `message_id`, `text`, `expected_revision`, `status` |
+| `operation` | Nullable pending/failed parse: `message_id`, raw `text`, cached `english_description`, translation metadata, `expected_revision`, `status` |
 | `last_error_code` | Nullable safe code without provider response bodies |
 
 Each meal segment has `date` (`YYYY-MM-DD`), `date_basis` (`explicit`, `nudge`, `local_date`),
 `meal_slot` (`breakfast`, `lunch`, `dinner`, `snack`, `unknown`), `meal_slot_basis`
-(`explicit`, `inferred`, `unknown`), `confidence`, `tags`, `assumptions`, and `items`.
-Each item has `name`, human-readable `portion`, integer `kcal`, and `protein_g`, `carbs_g`,
-`fat_g` to one decimal, plus `confidence` (`low`, `medium`, `high`). Meal confidence is
-the lowest item confidence. Totals are calculated, not redundantly stored.
+(`explicit`, `inferred`, `unknown`), `consumption_time`, `consumption_time_basis`
+(`explicit`, `meal_slot`, `unknown`), `confidence`, `tags`, `assumptions`, and `items`.
+Explicit clock times map to morning 05:00–10:59, midday 11:00–13:59, afternoon 14:00–17:59,
+evening 18:00–21:59, and late night 22:00–04:59. No precise eating timestamp is stored.
 
-Tags are `caffeine`, `alcohol`, `late_meal`, `high_sugar`, and `fast_food`. They are model
-estimates, not verified facts. Absent tags don't prove absence. `late_meal` requires an
-explicit description of late eating or a stated eating time at/after 22:00; it is never
-based on send time. Eating timestamps are not fabricated.
+Each item has English `name`, human-readable `portion`, `tags`, `is_assumed`, and confidence
+(`low`, `medium`, `high`). Nutrients are **per consumed portion**, including assumed ingredients:
+
+| Field | Stored unit |
+| --- | --- |
+| `kcal` | Integer calories |
+| `protein_g`, `carbs_g`, `fat_g` | Grams, one decimal |
+| `fiber_g`, `sugar_g`, `saturated_fat_g` | Grams, one decimal; sugar means total sugar |
+| `sodium_mg`, `caffeine_mg` | Integer milligrams; sodium is not salt mass |
+
+Meal confidence is the lowest item confidence. Totals are calculated, not redundantly stored.
+Confirmations include caffeine when present; `/today` shows all nine nutrient totals.
+
+Standardized tag vocabulary (version 2), shared by item/meal records:
+
+- Context: `homemade`, `restaurant`, `fast_food` (require evidence of origin).
+- Food groups: `fruit`, `vegetables`, `whole_grains`, `refined_grains`, `legumes`,
+  `nuts_seeds`, `dairy`, `eggs`, `poultry`, `red_meat`, `processed_meat`, `fish_seafood`.
+- Products/preparation: `coffee`, `tea`, `energy_drink`, `sugary_drink`, `sweets`, `fried_food`.
+- Correlation: `caffeine`, `alcohol`, `high_sugar`, `late_meal`.
+
+Meal tags include the union of item tags. The backend derives `caffeine` from a positive
+caffeine estimate and `late_meal` from `late_night` consumption time. Plain dinner implies
+evening and does not create `late_meal`. Tags remain estimates; absence doesn't prove absence.
 
 Indexes are created idempotently at startup:
 
@@ -151,13 +189,20 @@ Two small supporting collections:
 - `bot_state`: `_id=user_id`, nullable `edit` with `target_log_id`, `target_revision`,
   and `expires_at`. Button revisions reject stale actions.
 
-Schema changes should increment `schema_version` and use an explicit migration when necessary.
+Existing v1 logs are preserved and need no migration or bulk LLM calls. New fields missing in
+old records export as null (nutrients/translation) or unknown (time). If any included item lacks
+a nutrient estimate, that daily nutrient total is null rather than a misleading partial sum.
+The original four nutrient totals still work. Use Fix on an older log to re-estimate it with
+the new fields. A successful Fix replaces its original/English description pair atomically;
+a failed Fix keeps the previous meals and description pair active. `original_text` continues
+to preserve the first submission even after Fix.
 
 Exports are ordinary UTF-8 JSON with no MongoDB extended-JSON wrappers:
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "tag_schema_version": 2,
   "exported_at": "2026-12-13T18:00:00+00:00",
   "timezone": "Europe/Budapest",
   "date_from": "2026-12-13",
@@ -176,7 +221,9 @@ Exports are ordinary UTF-8 JSON with no MongoDB extended-JSON wrappers:
 ```
 
 Logged days contain calculated totals and the matching meal segments, enriched with `log_id`,
-`description`, `received_at`, `timezone`, and `estimator`. A submission spanning several days
+`description` (legacy alias for user wording), `original_description`, `english_description`,
+`received_at`, `timezone`, `estimator`, `translator`, and `source_schema_version`.
+A submission spanning several days
 contributes only the segments inside the requested range. Deleted/failed/ignored entries are
 excluded. Large exports split by month; ranges are limited to ten years per request.
 

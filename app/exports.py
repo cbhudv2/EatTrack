@@ -4,7 +4,7 @@ import calendar
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from app.models import parse_date, totals
+from app.models import SCHEMA_VERSION, TAG_SCHEMA_VERSION, normalized_meal, parse_date, totals
 
 
 def date_range(start: str, end: str) -> tuple[date, date]:
@@ -43,9 +43,15 @@ def build_export(
             if start <= meal["date"] <= end:
                 by_day.setdefault(meal["date"], []).append(
                     {
-                        **meal,
+                        **normalized_meal(meal),
                         "log_id": str(log["_id"]),
                         "description": log["current_text"],
+                        "original_description": log.get(
+                            "original_description", log["current_text"]
+                        ),
+                        "english_description": log.get("english_description"),
+                        "source_schema_version": log.get("schema_version", 1),
+                        "translator": log.get("translator"),
                         "received_at": log["received_at"].isoformat(),
                         "timezone": log["timezone"],
                         "estimator": log["estimator"],
@@ -70,7 +76,8 @@ def build_export(
             break
         day += timedelta(days=1)
     return {
-        "schema_version": 1,
+        "schema_version": SCHEMA_VERSION,
+        "tag_schema_version": TAG_SCHEMA_VERSION,
         "exported_at": datetime.now(UTC).isoformat(),
         "timezone": timezone,
         "date_from": start,

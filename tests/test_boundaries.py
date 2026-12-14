@@ -52,14 +52,20 @@ def test_failed_replacement_does_not_commit_or_clear_previous_meals():
             "status": "logged",
             "meals": original_meals,
             "date_context": {"reference_date": "2026-12-13", "default_date": "2026-12-13"},
-            "operation": {"message_id": 2, "text": "a smaller sandwich", "status": "pending"},
+            "operation": {
+                "message_id": 2,
+                "text": "a smaller sandwich",
+                "status": "pending",
+                "english_description": "a smaller sandwich",
+            },
         }
         repository.fail.return_value = document
         result = await Journal(settings(), repository, ai).process(document)
         assert result.kind == "failed"
         assert document["meals"] == original_meals
         repository.complete.assert_not_awaited()
-        repository.fail.assert_awaited_once_with(document, "provider_timeout")
+        repository.fail.assert_awaited_once_with(document, "estimation_provider_timeout")
+        ai.translate.assert_not_awaited()
 
     asyncio.run(scenario())
 
